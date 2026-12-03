@@ -379,7 +379,7 @@
       return n ? "TY " + n : "";
     }
 
-    /* ---------- Tax rates by tax year (Framework v3.3) ----------
+    /* ---------- Tax rates by tax year (Framework v3.5) ----------
        PSEB IT/ITeS export: 0.25% final tax (extended to TY 2029).
        Other services export: 1% final tax (TY 2027), unless opted out.
        Add rates for a new tax year only after they are confirmed. */
@@ -409,7 +409,7 @@
       var okAtl = inv.atlStatus !== "Not active";
       var fileNote = "Not on ATL: file your return and withholding statements.";
       if (t === "Export of IT/ITeS (PSEB)") {
-        return okAtl ? { regime: "Final", estimate: base * r.pseb }
+        return okAtl ? { regime: "Final", estimate: base * r.pseb, note: "Final tax once you file your return and withholding statements." }
                      : { regime: "Final", estimate: null, note: fileNote };
       }
       if (t === "Export of other services") {
@@ -417,7 +417,7 @@
         if (inv.optOut === "Yes") {
           return { regime: "Normal", estimate: null, note: "Opted out of final tax: assessed in your return." };
         }
-        return { regime: "Final", estimate: base * r.other };
+        return { regime: "Final", estimate: base * r.other, note: "Final tax once you file your return, withholding statements and any sales tax returns." };
       }
       if (t === "Export of goods") {
         return { regime: "Minimum", estimate: null, note: "Minimum tax rate: " + pct(r.goods) };
@@ -803,7 +803,8 @@
         estHtml += "<tr><td>" + esc(ei.client) + "</td><td>" + esc(ei.incomeType) + "</td><td>" +
           esc(ti.regime) + "</td><td>" +
           (ti.estimate != null
-            ? "PKR " + Math.round(ti.estimate).toLocaleString()
+            ? "PKR " + Math.round(ti.estimate).toLocaleString() +
+              (ti.note ? "<div class='invno'>" + esc(ti.note) + "</div>" : "")
             : "Withheld: " + Math.round(ei.taxWithheld).toLocaleString() +
               (ti.note ? "<div class='invno'>" + esc(ti.note) + "</div>" : "")) + "</td></tr>";
       }
