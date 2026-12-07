@@ -172,6 +172,10 @@
       <input id="bizPhone" type="text">
       <label for="bizBank">Bank details (how clients should pay you)</label>
       <textarea id="bizBank" rows="3"></textarea>
+      <label for="bizNtn">Your NTN (optional, shown on your PDF invoices)</label>
+      <input id="bizNtn" type="text">
+      <label for="bizPseb">PSEB registration no. (optional, shown on your PDF invoices)</label>
+      <input id="bizPseb" type="text">
       <label for="bizAtl">ATL status (Active Taxpayers List)</label>
       <select id="bizAtl">
         <option value="">Not set</option>
@@ -210,7 +214,8 @@
         <option value="Export of IT/ITeS (PSEB)">Export of IT/ITeS (PSEB)</option>
         <option value="Export of other services">Export of other services</option>
         <option value="Export of goods">Export of goods</option>
-        <option value="Local services">Local services</option>
+        <option value="Local services (IT/ITeS)">Local services (IT/ITeS)</option>
+        <option value="Local services (other)">Local services (other)</option>
         <option value="Commission">Commission</option>
       </select>
 
@@ -273,7 +278,7 @@
         <tbody id="list"></tbody>
       </table>
       <p id="empty">No invoices yet. Save your first one above.</p>
-      <p style="font-size:13px">Tap a status to switch between pending and paid. When you mark an invoice paid, you will be asked for the date, the exchange rate that day, bank charges, tax withheld, the channel, the remittance reference, the rate source, the actual PKR credited, and your ATL status on that day. Tap Cert to upload the inward remittance certificate, and View to open it. Tap PDF to make an invoice for your client. Tap ✕ to delete. Totals are in PKR (1 USD = <input id="usdRate" type="number" value="280"> PKR). This rate is used for pending and overdue invoices and is saved with each new invoice as its invoice-date rate. Paid invoices use the rate the bank applied.</p>
+      <p style="font-size:13px">Tap a status to switch between pending and paid. When you mark an invoice paid, a form opens for the date, the exchange rate the bank applied, bank charges, tax withheld, the channel, the remittance reference, the rate source, the actual PKR credited, and your ATL status on that day. Tap Cert to upload the inward remittance certificate, and View to open it. Tap PDF to make an invoice for your client. Tap ✕ to delete. Totals are in PKR (1 USD = <input id="usdRate" type="number" value="280"> PKR). This rate is used for pending and overdue invoices and is saved with each new invoice as its invoice-date rate. Paid invoices use the rate the bank applied.</p>
       <button id="csvBtn" class="btn2" style="margin-top:4px;padding:8px 14px;font-size:14px">Download CSV</button>
     </div>
 
@@ -329,6 +334,66 @@
     </div>
   </div>
 
+  <div id="payModal" style="display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(16,35,28,0.5);overflow:auto;padding:16px;z-index:20">
+    <div class="box" style="max-width:480px;margin:0 auto">
+      <h2>Payment received</h2>
+      <p id="pmTitle" style="font-size:13px;margin-top:0"></p>
+
+      <label for="pmDate">Date received</label>
+      <input id="pmDate" type="date">
+
+      <div id="pmRateWrap">
+        <label for="pmRate">USD to PKR rate applied by the bank</label>
+        <input id="pmRate" type="number" step="0.01">
+      </div>
+
+      <label for="pmFees">Bank charges (PKR)</label>
+      <input id="pmFees" type="number" value="0">
+
+      <label for="pmTax">Tax withheld (PKR)</label>
+      <input id="pmTax" type="number" value="0">
+
+      <label for="pmChannel">Channel</label>
+      <select id="pmChannel">
+        <option value="Bank">Bank</option>
+        <option value="Payoneer">Payoneer</option>
+        <option value="Wise">Wise</option>
+        <option value="Other">Other</option>
+      </select>
+
+      <label for="pmRef">Remittance reference</label>
+      <input id="pmRef" type="text">
+
+      <label for="pmSrc">Rate source</label>
+      <select id="pmSrc">
+        <option value="bank certificate">Bank certificate</option>
+        <option value="SBP rate (reference only)">SBP rate (reference only)</option>
+        <option value="other">Other</option>
+      </select>
+      <div id="pmSrcWarn" class="warn" style="display:none">The SBP rate is for reference only. Please use the rate the bank applied, from the bank certificate.</div>
+
+      <label for="pmCredited">Actual PKR credited to your account (0 if not known)</label>
+      <input id="pmCredited" type="number" value="0">
+      <div id="pmGap" class="warn" style="display:none"></div>
+
+      <label for="pmAtl">ATL status on the day you received it</label>
+      <select id="pmAtl">
+        <option value="">Not set</option>
+        <option value="Active">Active on ATL</option>
+        <option value="Not active">Not on ATL</option>
+      </select>
+
+      <div id="pmCertWrap">
+        <label for="pmCertNo">Withholding certificate no.</label>
+        <input id="pmCertNo" type="text">
+      </div>
+
+      <button id="pmSave" class="btn">Save payment</button>
+      <button id="pmCancel" class="btn2">Cancel</button>
+      <p id="pmMsg" style="color:#a32f2f"></p>
+    </div>
+  </div>
+
   <div id="printArea"></div>
 
 <script>
@@ -379,7 +444,7 @@
       return n ? "TY " + n : "";
     }
 
-    /* ---------- Tax rates by tax year (Framework v3.5) ----------
+    /* ---------- Tax rates by tax year (Framework v3.3) ----------
        PSEB IT/ITeS export: 0.25% final tax (extended to TY 2029).
        Other services export: 1% final tax (TY 2027), unless opted out.
        Add rates for a new tax year only after they are confirmed. */
@@ -409,27 +474,39 @@
       var okAtl = inv.atlStatus !== "Not active";
       var fileNote = "Not on ATL: file your return and withholding statements.";
       if (t === "Export of IT/ITeS (PSEB)") {
-        return okAtl ? { regime: "Final", estimate: base * r.pseb, note: "Final tax once you file your return and withholding statements." }
-                     : { regime: "Final", estimate: null, note: fileNote };
+        return okAtl
+          ? { regime: "Final", estimate: base * r.pseb,
+              note: "s.154A, Finance Act 2026: " + pct(r.pseb) + " final tax once you file your return and withholding statements." }
+          : { regime: "Final", estimate: null, note: fileNote };
       }
       if (t === "Export of other services") {
         if (!okAtl) { return { regime: "Final", estimate: null, note: fileNote }; }
         if (inv.optOut === "Yes") {
-          return { regime: "Normal", estimate: null, note: "Opted out of final tax: assessed in your return." };
+          return { regime: "Normal", estimate: null,
+            note: "s.154A(3): opted out of final tax, so the income is assessed under the normal regime." };
         }
-        return { regime: "Final", estimate: base * r.other, note: "Final tax once you file your return, withholding statements and any sales tax returns." };
+        return { regime: "Final", estimate: base * r.other,
+          note: "s.154A(2), Finance Act 2026: " + pct(r.other) + " final tax once you file your return, withholding statements and any sales tax returns." };
       }
       if (t === "Export of goods") {
-        return { regime: "Minimum", estimate: null, note: "Minimum tax rate: " + pct(r.goods) };
+        return { regime: "Minimum", estimate: null,
+          note: "s.154, Finance Act 2026: minimum tax rate " + pct(r.goods) + "." };
+      }
+      if (t === "Local services (IT/ITeS)") {
+        return { regime: "Minimum", estimate: null,
+          note: "s.153(1)(b), Finance Act 2026: minimum tax rate " + pct(r.local) + " (double if not on ATL)." };
+      }
+      if (t === "Local services (other)") {
+        return { regime: "Minimum", estimate: null, note: "Rate not set for other local services." };
       }
       if (t === "Local services") {
-        return { regime: "Minimum", estimate: null, note: "Minimum tax rate: " + pct(r.local) + " (double if not on ATL)" };
+        return { regime: "Minimum", estimate: null, note: "Old entry: choose IT/ITeS or other local services to see the rate." };
       }
       if (t === "Commission") {
         var ak = agentKey(inv.agentType);
         return { regime: "Minimum", estimate: null,
-          note: ak ? "Minimum tax rate for this agent type: " + pct(r.commission[ak]) + " (double if not on ATL)"
-                   : "Agent type not set" };
+          note: ak ? "s.233, Finance Act 2026: minimum tax rate for this agent type " + pct(r.commission[ak]) + " (double if not on ATL)."
+                   : "Agent type not set." };
       }
       return { regime: "", estimate: null };
     }
@@ -450,6 +527,13 @@
     function netReceived(inv) {
       if (inv.pkrCredited) { return Number(inv.pkrCredited); }
       return grossPKR(inv) - (inv.fees || 0) - (inv.taxWithheld || 0);
+    }
+
+    function netGap(inv) {
+      if (!inv.paid || !inv.pkrCredited) { return 0; }
+      var expected = grossPKR(inv) - (inv.fees || 0) - (inv.taxWithheld || 0);
+      var gap = Number(inv.pkrCredited) - expected;
+      return Math.abs(gap) > 1 ? gap : 0;
     }
 
     /* ---------- ATL profile: hides tax estimate for non-ATL users ---------- */
@@ -473,6 +557,8 @@
           document.getElementById("bizPhone").value = meta.business_phone || "";
           document.getElementById("bizBank").value = meta.business_bank || "";
           document.getElementById("bizAtl").value = meta.business_atl || "";
+          document.getElementById("bizNtn").value = meta.business_ntn || "";
+          document.getElementById("bizPseb").value = meta.business_pseb || "";
           profileAtl = meta.business_atl || "";
           applyAtlProfile();
           profileUid = session.user.id;
@@ -529,6 +615,8 @@
           business_name: document.getElementById("bizName").value.trim(),
           business_phone: document.getElementById("bizPhone").value.trim(),
           business_bank: document.getElementById("bizBank").value.trim(),
+          business_ntn: document.getElementById("bizNtn").value.trim(),
+          business_pseb: document.getElementById("bizPseb").value.trim(),
           business_atl: atl
         }
       });
@@ -591,91 +679,9 @@
       showInvoices();
     }
 
-    async function toggleStatus(index) {
-      var inv = invoices[index];
-      var update;
-      if (inv.paid) {
-        update = {
-          status: "pending",
-          received_date: null,
-          receipt_rate: null,
-          fees_deducted: 0,
-          tax_withheld: null,
-          certificate_no: null,
-          channel: null,
-          remittance_ref: null,
-          rate_source: null,
-          pkr_credited: null,
-          atl_status: null
-        };
-      } else {
-        var today = new Date().toISOString().slice(0, 10);
-        var rDate = prompt("Date payment received (YYYY-MM-DD):", today);
-        if (rDate === null) { return; }
-        rDate = rDate.trim();
-        if (rDate !== "" && !/^\d{4}-\d{2}-\d{2}$/.test(rDate)) {
-          alert("Date YYYY-MM-DD format mein likho, jaise 2026-11-24.");
-          return;
-        }
-        var rRate = null;
-        if (inv.currency === "USD") {
-          var rr = prompt("USD to PKR rate on the day you received it:", USD_RATE);
-          if (rr === null) { return; }
-          rRate = Number(rr) > 0 ? Number(rr) : USD_RATE;
-        }
-        var fees = prompt("Bank charges (PKR, 0 if none):", "0");
-        if (fees === null) { return; }
-        var taxW = prompt("Tax withheld (PKR, 0 if none):", "0");
-        if (taxW === null) { return; }
-        var channel = prompt("Channel (Bank, Payoneer, Wise or Other):", "Bank");
-        if (channel === null) { return; }
-        var remRef = prompt("Remittance reference (from bank or Payoneer/Wise):", "");
-        if (remRef === null) { return; }
-        var rsChoice = prompt("Rate source: 1 = Bank certificate, 2 = SBP rate (reference only), 3 = Other", "1");
-        if (rsChoice === null) { return; }
-        rsChoice = rsChoice.trim();
-        if (rsChoice !== "1" && rsChoice !== "2" && rsChoice !== "3") {
-          alert("Type 1, 2 or 3.");
-          return;
-        }
-        if (rsChoice === "2") {
-          alert("SBP rate sirf reference ke liye hai. Hisaab mein bank certificate wala rate use karo.");
-        }
-        var rSrc = rsChoice === "1" ? "bank certificate" : (rsChoice === "2" ? "SBP rate (reference only)" : "other");
-        var pkrCr = prompt("Actual PKR credited to your account (0 if not known):", "0");
-        if (pkrCr === null) { return; }
-        var atlDay = prompt("ATL status on the day you received it (Active, Not active, or blank):", profileAtl);
-        if (atlDay === null) { return; }
-        atlDay = atlDay.trim();
-        if (atlDay !== "" && atlDay !== "Active" && atlDay !== "Not active") {
-          alert("Please type Active, Not active, or leave it blank.");
-          return;
-        }
-        var certNo = "";
-        if (inv.incomeType === "Local services" || inv.incomeType === "Commission") {
-          var cn = prompt("Withholding certificate no. from the client or principal:", "");
-          if (cn === null) { return; }
-          certNo = cn.trim();
-        }
-        update = {
-          status: "paid",
-          received_date: rDate === "" ? today : rDate,
-          receipt_rate: rRate,
-          fees_deducted: Number(fees) || 0,
-          tax_withheld: Number(taxW) || 0,
-          certificate_no: certNo === "" ? null : certNo,
-          channel: channel.trim(),
-          remittance_ref: remRef.trim(),
-          rate_source: rSrc.trim(),
-          pkr_credited: Number(pkrCr) > 0 ? Number(pkrCr) : null,
-          atl_status: atlDay === "" ? null : atlDay
-        };
-      }
-      var res = await supabaseClient.from("invoices").update(update).eq("id", inv.id);
-      if (res.error) {
-        document.getElementById("message").textContent = res.error.message;
-        return;
-      }
+    var payIndex = null;
+
+    function applyPaymentToInvoice(inv, update) {
       inv.paid = update.status === "paid";
       inv.receivedDate = update.received_date;
       inv.receiptRate = update.receipt_rate;
@@ -687,8 +693,146 @@
       inv.rateSource = update.rate_source || "";
       inv.pkrCredited = update.pkr_credited;
       inv.atlStatus = update.atl_status || "";
+    }
+
+    async function toggleStatus(index) {
+      var inv = invoices[index];
+      if (!inv.paid) { openPayForm(index); return; }
+      if (!confirm("Mark this invoice as pending again? The payment details will be cleared.")) { return; }
+      var update = {
+        status: "pending",
+        received_date: null,
+        receipt_rate: null,
+        fees_deducted: 0,
+        tax_withheld: null,
+        certificate_no: null,
+        channel: null,
+        remittance_ref: null,
+        rate_source: null,
+        pkr_credited: null,
+        atl_status: null
+      };
+      var res = await supabaseClient.from("invoices").update(update).eq("id", inv.id);
+      if (res.error) {
+        document.getElementById("message").textContent = res.error.message;
+        return;
+      }
+      applyPaymentToInvoice(inv, update);
       showInvoices();
     }
+
+    function openPayForm(index) {
+      payIndex = index;
+      var inv = invoices[index];
+      var isUsd = inv.currency === "USD";
+      var needsCert = inv.incomeType.indexOf("Local services") === 0 || inv.incomeType === "Commission";
+      document.getElementById("pmTitle").textContent = inv.client + " - " + inv.currency + " " + inv.amount;
+      document.getElementById("pmDate").value = new Date().toISOString().slice(0, 10);
+      document.getElementById("pmRate").value = isUsd ? USD_RATE : "";
+      document.getElementById("pmRateWrap").style.display = isUsd ? "block" : "none";
+      document.getElementById("pmFees").value = "0";
+      document.getElementById("pmTax").value = "0";
+      document.getElementById("pmChannel").value = "Bank";
+      document.getElementById("pmRef").value = "";
+      document.getElementById("pmSrc").value = "bank certificate";
+      document.getElementById("pmSrcWarn").style.display = "none";
+      document.getElementById("pmCredited").value = "0";
+      document.getElementById("pmGap").style.display = "none";
+      document.getElementById("pmAtl").value = profileAtl;
+      document.getElementById("pmCertNo").value = "";
+      document.getElementById("pmCertWrap").style.display = needsCert ? "block" : "none";
+      document.getElementById("pmMsg").textContent = "";
+      document.getElementById("payModal").style.display = "block";
+    }
+
+    function closePayForm() {
+      document.getElementById("payModal").style.display = "none";
+      payIndex = null;
+    }
+
+    function updatePayGap() {
+      var inv = invoices[payIndex];
+      var box = document.getElementById("pmGap");
+      if (!inv) { return; }
+      var credited = Number(document.getElementById("pmCredited").value) || 0;
+      var rate = inv.currency === "USD" ? (Number(document.getElementById("pmRate").value) || 0) : 1;
+      if (credited <= 0 || rate <= 0) { box.style.display = "none"; return; }
+      var expected = Number(inv.amount) * rate -
+        (Number(document.getElementById("pmFees").value) || 0) -
+        (Number(document.getElementById("pmTax").value) || 0);
+      var gap = credited - expected;
+      if (Math.abs(gap) > 1) {
+        box.textContent = "Gross less bank charges and tax withheld is PKR " + Math.round(expected).toLocaleString() +
+          ", but you entered PKR " + Math.round(credited).toLocaleString() + " credited. Gap: PKR " +
+          Math.round(gap).toLocaleString() + ". Please check the bank certificate.";
+        box.style.display = "block";
+      } else {
+        box.style.display = "none";
+      }
+    }
+
+    ["pmCredited", "pmFees", "pmTax", "pmRate"].forEach(function (id) {
+      document.getElementById(id).oninput = updatePayGap;
+    });
+    document.getElementById("pmSrc").onchange = function () {
+      document.getElementById("pmSrcWarn").style.display = this.value === "SBP rate (reference only)" ? "block" : "none";
+    };
+    document.getElementById("pmCancel").onclick = closePayForm;
+
+    document.getElementById("pmSave").onclick = async function () {
+      var inv = invoices[payIndex];
+      var msg = document.getElementById("pmMsg");
+      if (!inv) { return; }
+
+      var rDate = document.getElementById("pmDate").value;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(rDate)) {
+        msg.textContent = "Please choose the date received.";
+        return;
+      }
+      var rRate = null;
+      if (inv.currency === "USD") {
+        rRate = Number(document.getElementById("pmRate").value);
+        if (!(rRate > 0)) {
+          msg.textContent = "Please enter the USD to PKR rate.";
+          return;
+        }
+      }
+      var fees = Number(document.getElementById("pmFees").value) || 0;
+      var taxW = Number(document.getElementById("pmTax").value) || 0;
+      var credited = Number(document.getElementById("pmCredited").value) || 0;
+      if (fees < 0 || taxW < 0 || credited < 0) {
+        msg.textContent = "Amounts cannot be negative.";
+        return;
+      }
+      var atlDay = document.getElementById("pmAtl").value;
+      var certNo = document.getElementById("pmCertNo").value.trim();
+
+      var update = {
+        status: "paid",
+        received_date: rDate,
+        receipt_rate: rRate,
+        fees_deducted: fees,
+        tax_withheld: taxW,
+        certificate_no: certNo === "" ? null : certNo,
+        channel: document.getElementById("pmChannel").value,
+        remittance_ref: document.getElementById("pmRef").value.trim(),
+        rate_source: document.getElementById("pmSrc").value,
+        pkr_credited: credited > 0 ? credited : null,
+        atl_status: atlDay === "" ? null : atlDay
+      };
+
+      var btn = document.getElementById("pmSave");
+      btn.disabled = true;
+      var res = await supabaseClient.from("invoices").update(update).eq("id", inv.id);
+      btn.disabled = false;
+      if (res.error) {
+        msg.textContent = res.error.message;
+        return;
+      }
+      applyPaymentToInvoice(inv, update);
+      closePayForm();
+      showInvoices();
+    };
 
     async function deleteInvoice(index) {
       var inv = invoices[index];
@@ -790,7 +934,9 @@
           Math.round(fxDiff(pi)).toLocaleString() + "</td><td>" +
           Math.round(pi.fees).toLocaleString() + "</td><td>" +
           Math.round(pi.taxWithheld).toLocaleString() + "</td><td>" +
-          Math.round(netReceived(pi)).toLocaleString() + "</td></tr>";
+          Math.round(netReceived(pi)).toLocaleString() +
+          (netGap(pi) !== 0 ? "<div class='invno' style='color:#a32f2f'>Gap: " + Math.round(netGap(pi)).toLocaleString() +
+            " vs gross less charges and tax</div>" : "") + "</td></tr>";
       }
       document.getElementById("payRows").innerHTML = payHtml;
       document.getElementById("noPay").style.display = payHtml ? "none" : "block";
@@ -838,7 +984,7 @@
       var t = document.getElementById("incomeType").value;
       document.getElementById("wrapOptOut").style.display = t === "Export of other services" ? "block" : "none";
       document.getElementById("wrapAgent").style.display = t === "Commission" ? "block" : "none";
-      document.getElementById("wrapNtn").style.display = t === "Local services" ? "block" : "none";
+      document.getElementById("wrapNtn").style.display = t.indexOf("Local services") === 0 ? "block" : "none";
       document.getElementById("clientLabel").textContent = t === "Commission" ? "Principal name" : "Client name";
     }
     document.getElementById("incomeType").onchange = updateIncomeFields;
@@ -882,7 +1028,7 @@
           (incomeType === "Export of other services" ? "No" : null),
         opt_out_flag: (incomeType === "Export of other services" && optOut !== "") ? optOut : null,
         agent_type: (incomeType === "Commission" && agent !== "") ? agent : null,
-        ntn: (incomeType === "Local services" && ntn !== "") ? ntn : null,
+        ntn: (incomeType.indexOf("Local services") === 0 && ntn !== "") ? ntn : null,
         buyer_country: (incomeType === "Export of goods" && country !== "") ? country : null,
         srb_registered: srb === "" ? null : srb,
         work: work,
@@ -1109,19 +1255,30 @@
       var name = document.getElementById("bizName").value.trim();
       var phone = document.getElementById("bizPhone").value.trim();
       var bank = document.getElementById("bizBank").value.trim();
+      var bizNtn = document.getElementById("bizNtn").value.trim();
+      var bizPseb = document.getElementById("bizPseb").value.trim();
       var status = getStatus(inv);
       var invNo = inv.invoiceNo ||
         ("INV-" + String(inv.id).replace(/-/g, "").slice(0, 8).toUpperCase());
       var issued = inv.created ? String(inv.created).slice(0, 10) : new Date().toISOString().slice(0, 10);
+      var pkrRate = Number(inv.invoiceRate) || USD_RATE;
+      var pkrRow = inv.currency === "USD"
+        ? "<tr><td style='text-align:right'>Equivalent in PKR (at 1 USD = " + esc(pkrRate) + " PKR)</td><td style='text-align:right'>PKR " +
+          Math.round(Number(inv.amount) * pkrRate).toLocaleString() + "</td></tr>"
+        : "";
 
       document.getElementById("printArea").innerHTML =
         "<div style='font-family:Arial,sans-serif;padding:24px'>" +
         "<h1 style='margin:0'>INVOICE</h1>" +
         "<p style='margin:4px 0 20px'>" + esc(invNo) + "</p>" +
         (name ? "<p style='margin:0'><b>" + esc(name) + "</b></p>" : "") +
-        (phone ? "<p style='margin:0 0 20px'>" + esc(phone) + "</p>" : "<p style='margin:0 0 20px'></p>") +
+        (phone ? "<p style='margin:0'>" + esc(phone) + "</p>" : "") +
+        (bizNtn ? "<p style='margin:0'>NTN: " + esc(bizNtn) + "</p>" : "") +
+        (bizPseb ? "<p style='margin:0'>PSEB registration no.: " + esc(bizPseb) + "</p>" : "") +
+        "<p style='margin:0 0 20px'></p>" +
         "<p style='margin:0'><b>Bill to:</b> " + esc(inv.client) +
         (inv.country ? ", " + esc(inv.country) : "") + "</p>" +
+        (inv.ntn ? "<p style='margin:0'><b>Client NTN:</b> " + esc(inv.ntn) + "</p>" : "") +
         "<p style='margin:0'><b>Date issued:</b> " + esc(issued) + "</p>" +
         "<p style='margin:0 0 20px'><b>Due date:</b> " + (esc(inv.due) || "-") + "</p>" +
         "<table border='1' cellpadding='8' style='border-collapse:collapse;width:100%'>" +
@@ -1130,6 +1287,7 @@
         esc(inv.currency) + " " + Number(inv.amount).toLocaleString() + "</td></tr>" +
         "<tr><td style='text-align:right'><b>Total</b></td><td style='text-align:right'><b>" +
         esc(inv.currency) + " " + Number(inv.amount).toLocaleString() + "</b></td></tr>" +
+        pkrRow +
         "</table>" +
         "<p><b>Status:</b> " + esc(status.toUpperCase()) + "</p>" +
         (bank ? "<p style='margin-top:24px'><b>Payment details</b><br>" +
